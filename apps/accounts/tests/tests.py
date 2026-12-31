@@ -82,6 +82,63 @@ class RegistrationAPITests(APITestCase):
         self.assertIn("phone", response.data)
 
 
+class JWTAuthenticationTests(APITestCase):
+    def setUp(self):
+        self.email = "jwt-user@example.com"
+        self.password = "StrongPass123!"
+        User.objects.create_user(
+            email=self.email,
+            password=self.password,
+            phone="09120000011",
+        )
+        self.token_url = reverse("token_obtain_pair")
+        self.refresh_url = reverse("token_refresh")
+
+    def test_login_and_refresh_return_access_tokens(self):
+        login_response = self.client.post(
+            self.token_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(login_response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", login_response.data)
+        self.assertIn("refresh", login_response.data)
+
+        refresh_response = self.client.post(
+            self.refresh_url,
+            {"refresh": login_response.data["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refresh_response.status_code, status.HTTP_200_OK)
+        self.assertIn("access", refresh_response.data)
+
+    def test_invalid_login_credentials_are_rejected(self):
+        response = self.client.post(
+            self.token_url,
+            {"email": self.email, "password": "WrongPass123!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_invalid_and_tampered_refresh_tokens_are_rejected(self):
+        login_response = self.client.post(
+            self.token_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        refresh_token = login_response.data["refresh"]
+        tampered_token = f"{refresh_token[:-1]}x"
+
+        for token in ("not-a-refresh-token", tampered_token):
+            with self.subTest(token=token):
+                response = self.client.post(
+                    self.refresh_url, {"refresh": token}, format="json"
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_401_UNAUTHORIZED
+                )
+
+
 class AddressAPITests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
