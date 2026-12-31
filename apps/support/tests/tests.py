@@ -79,6 +79,9 @@ class ContactMessageAPITests(APITestCase):
             "message": "How can I help?",
         }
 
+    def create_message(self):
+        return ContactMessage.objects.create(**self.payload)
+
     def test_anonymous_user_can_submit_message(self):
         response = self.client.post(self.list_url, self.payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
@@ -86,20 +89,100 @@ class ContactMessageAPITests(APITestCase):
         self.assertIsNone(message.user)
         self.assertFalse(message.is_read)
 
+    def test_guest_cannot_submit_invalid_message(self):
+        response = self.client.post(
+            self.list_url,
+            {"name": "Visitor", "email": "not-an-email"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(ContactMessage.objects.exists())
+
     def test_authenticated_user_is_attached_to_message(self):
         self.client.force_authenticate(self.user)
-        response = self.client.post(self.list_url, self.payload, format="json")
+        response = self.client.post(
+            self.list_url,
+            {
+                **self.payload,
+                "user": self.staff.pk,
+                "is_read": True,
+            },
+            format="json",
+        )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(ContactMessage.objects.get().user, self.user)
+        message = ContactMessage.objects.get()
+        self.assertEqual(message.user, self.user)
+        self.assertFalse(message.is_read)
+        self.assertNotIn("user", response.data)
+        self.assertFalse(response.data["is_read"])
 
     def test_only_staff_can_list_messages(self):
-        ContactMessage.objects.create(**self.payload)
-        self.assertIn(
-            self.client.get(self.list_url).status_code,
-            {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN},
+        message = self.create_message()
+        detail_url = reverse("contactmessage-detail", args=[message.pk])
+        mark_read_url = reverse(
+            "contactmessage-mark-as-read", args=[message.pk]
         )
 
+        protected_requests = (
+            ("get", self.list_url, None),
+            ("get", detail_url, None),
+            ("put", detail_url, self.payload),
+            ("patch", detail_url, {"subject": "Changed"}),
+            ("delete", detail_url, None),
+            ("post", mark_read_url, {}),
+        )
+        for method, url, data in protected_requests:
+            with self.subTest(user="anonymous", method=method, url=url):
+                response = getattr(self.client, method)(url, data=data)
+                self.assertIn(
+                    response.status_code,
+                    {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN},
+                )
+
+        self.client.force_authenticate(self.user)
+        for method, url, data in protected_requests:
+            with self.subTest(user="non-admin", method=method, url=url):
+                response = getattr(self.client, method)(url, data=data)
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_list_retrieve_and_mark_message_as_read(self):
+        message = self.create_message()
+        message.user = self.user
+        message.save(update_fields=["user"])
         self.client.force_authenticate(self.staff)
-        response = self.client.get(self.list_url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data["results"]), 1)
+
+        list_response = self.client.get(self.list_url)
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            list_response.data["results"][0]["user"], self.user.pk
+        )
+
+        detail_url = reverse("contactmessage-detail", args=[message.pk])
+        detail_response = self.client.get(detail_url)
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_response.data["user"], self.user.pk)
+        self.assertFalse(detail_response.data["is_read"])
+
+        mark_read_url = reverse(
+            "contactmessage-mark-as-read", args=[message.pk]
+        )
+        mark_response = self.client.post(mark_read_url, {}, format="json")
+        self.assertEqual(mark_response.status_code, status.HTTP_200_OK)
+        self.assertTrue(mark_response.data["is_read"])
+        message.refresh_from_db()
+        self.assertTrue(message.is_read)
+
+    def test_admin_can_update_and_delete_messages(self):
+        message = self.create_message()
+        self.client.force_authenticate(self.staff)
+        detail_url = reverse("contactmessage-detail", args=[message.pk])
+
+        update_response = self.client.patch(
+            detail_url, {"subject": "Updated"}, format="json"
+        )
+        self.assertEqual(update_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(update_response.data["subject"], "Updated")
+
+        delete_response = self.client.delete(detail_url)
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(ContactMessage.objects.filter(pk=message.pk).exists())

@@ -19,10 +19,13 @@ class FAQSerializer(serializers.ModelSerializer):
 
 
 class ContactMessageSerializer(serializers.ModelSerializer):
+    user = serializers.PrimaryKeyRelatedField(read_only=True)
+
     class Meta:
         model = ContactMessage
         fields = [
             "id",
+            "user",
             "name",
             "email",
             "phone",
@@ -32,3 +35,10 @@ class ContactMessageSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["id", "is_read", "created_at"]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request is None or not request.user.is_staff:
+            fields.pop("user")
+        return fields

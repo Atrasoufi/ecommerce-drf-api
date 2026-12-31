@@ -1,5 +1,7 @@
-from rest_framework import viewsets
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.response import Response
 
 from apps.core.permissions import IsStaffOrReadOnly
 from apps.support.api.serializers import (
@@ -37,3 +39,13 @@ class ContactMessageViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
         serializer.save(user=user if user.is_authenticated else None)
+
+    @action(detail=True, methods=["post"], url_path="mark-as-read")
+    def mark_as_read(self, request, *args, **kwargs):
+        message = self.get_object()
+        message.is_read = True
+        message.save(update_fields=["is_read"])
+        return Response(
+            self.get_serializer(message).data,
+            status=status.HTTP_200_OK,
+        )
