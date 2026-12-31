@@ -204,3 +204,56 @@ class PostAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         post.refresh_from_db()
         self.assertIsNotNone(post.published_at)
+
+    def test_published_post_can_be_retrieved(self):
+        post = Post.objects.create(
+            author=self.user,
+            title="Published detail",
+            slug="published-detail",
+            content="Visible content",
+            is_published=True,
+        )
+
+        response = self.client.get(reverse("post-detail", args=[post.pk]))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], post.pk)
+        self.assertEqual(response.data["title"], post.title)
+
+    def test_author_can_retrieve_draft_but_other_user_cannot(self):
+        post = Post.objects.create(
+            author=self.user,
+            title="Private draft",
+            slug="private-draft",
+            content="Draft content",
+        )
+        detail_url = reverse("post-detail", args=[post.pk])
+
+        self.client.force_authenticate(self.other)
+        denied_response = self.client.get(detail_url)
+        self.assertEqual(denied_response.status_code, status.HTTP_404_NOT_FOUND)
+
+        self.client.force_authenticate(self.user)
+        author_response = self.client.get(detail_url)
+        self.assertEqual(author_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(author_response.data["id"], post.pk)
+
+    def test_author_can_delete_post_but_other_user_cannot(self):
+        post = Post.objects.create(
+            author=self.user,
+            title="Delete target",
+            slug="delete-target",
+            content="Body",
+            is_published=True,
+        )
+        detail_url = reverse("post-detail", args=[post.pk])
+
+        self.client.force_authenticate(self.other)
+        denied_response = self.client.delete(detail_url)
+        self.assertEqual(denied_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Post.objects.filter(pk=post.pk).exists())
+
+        self.client.force_authenticate(self.user)
+        delete_response = self.client.delete(detail_url)
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Post.objects.filter(pk=post.pk).exists())

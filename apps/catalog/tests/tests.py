@@ -123,6 +123,45 @@ class ProductFilterTests(CatalogAPITestCase):
         names = [item["name"] for item in response.data["results"]]
         self.assertEqual(names, ["Pro"])
 
+    def test_search_matches_product_name(self):
+        Product.objects.create(name="Desk", slug="desk")
+
+        response = self.client.get(reverse("product-list"), {"search": "Laptop"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["name"] for item in response.data["results"]], ["Laptop"]
+        )
+
+    def test_products_can_be_ordered_by_name(self):
+        Product.objects.create(name="Desk", slug="desk")
+
+        response = self.client.get(
+            reverse("product-list"), {"ordering": "name"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["name"] for item in response.data["results"]],
+            ["Desk", "Laptop"],
+        )
+
+    def test_inactive_products_are_hidden_from_public_list_and_detail(self):
+        inactive = Product.objects.create(
+            name="Hidden product", slug="hidden-product", is_active=False
+        )
+
+        list_response = self.client.get(reverse("product-list"))
+        detail_response = self.client.get(
+            reverse("product-detail", args=[inactive.pk])
+        )
+
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertNotIn(
+            inactive.pk, [item["id"] for item in list_response.data["results"]]
+        )
+        self.assertEqual(detail_response.status_code, status.HTTP_404_NOT_FOUND)
+
 
 class ReviewPermissionTests(CatalogAPITestCase):
     def setUp(self):
